@@ -3,6 +3,7 @@
 #include <tanh/core/AbiNamespace.h>
 #include <tanh/core/Exports.h>
 #include <tanh/modulation/MotionLane.h>
+#include <tanh/modulation/MotionLaneProcessing.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -67,6 +68,7 @@ public:
                                                      const MotionTransform* transform,
                                                      uint64_t settings,
                                                      size_t num_points,
-                                                     size_t num_channels);
+                                                     size_t num_channels,
+                                                     LoopEnd loop_end = LoopEnd::Smooth);
 
 }  // namespace thl::inline THL_ABI_NAMESPACE::modulation

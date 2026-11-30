@@ -193,3 +193,20 @@ TEST(MotionRecorderFreeTakes, UntilStoppedRecordsThePausesUntilDisarm) {
                 2.0 / 3.0,
                 0.05);
 }
+
+TEST(MotionRecorderFreeTakes, PlayWhileUntilStoppedEndsTheTake) {
+    Rig r(256, 120.0);
+    r.play_at(0);
+    r.step();
+    ASSERT_TRUE(r.m_rec.arm(LoopLength::free(), {.m_free = FreeTake::UntilStopped}));
+    const uint64_t start = r.now();
+    r.m_pad.touch(1, 0.3f, 0.3f);
+    r.run_until(start + (k_bar / 2));
+    r.m_pad.release(1);
+    EXPECT_EQ(r.m_rec.snapshot().m_state, MotionState::Recording);
+    ASSERT_TRUE(r.m_rec.play());
+    r.step();
+    EXPECT_EQ(r.m_rec.snapshot().m_state, MotionState::Playing);
+    ASSERT_TRUE(r.m_rec.service());
+    EXPECT_GT(r.m_rec.lane().num_points(), 16u);
+}

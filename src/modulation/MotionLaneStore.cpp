@@ -94,7 +94,10 @@ bool MotionLaneStore::submit(const MotionLoopView& take,
 }
 
 MotionLaneSource MotionLaneStore::slot_source(const Slot& slot) const TANH_NONBLOCKING_FUNCTION {
-    return {.m_view = slot.m_view, .m_id = slot.m_id, .m_version = 0};
+    return {.m_view = slot.m_view,
+            .m_id = slot.m_id,
+            .m_version = 0,
+            .m_loop_jump = m_loop_end.load(std::memory_order_relaxed) == LoopEnd::Jump};
 }
 
 // A slot turns Published after service() made its lane, possibly after this block's read
@@ -124,6 +127,7 @@ MotionLaneSource MotionLaneStore::select(const MotionPlayedLane& published)
     source.m_id = lane_id;
     source.m_version = published.m_version;
     source.m_smoothed = published.m_smoothed;
+    source.m_loop_jump = m_loop_end.load(std::memory_order_relaxed) == LoopEnd::Jump;
     source.m_view = {.m_num_channels = channels,
                      .m_gate = lane.m_gate.data(),
                      .m_num_points = n,

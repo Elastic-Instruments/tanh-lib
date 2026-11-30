@@ -32,6 +32,8 @@ struct MotionLaneSource {
     uint32_t m_version = 0;  ///< a new curve of the same id (smoothing): glide in place
     /// What plays differs from the take as it was handed over (smoothing, LoopEnd::Jump).
     bool m_smoothed = false;
+    /// LoopEnd::Jump: playback does not interpolate across the seam.
+    bool m_loop_jump = false;
     [[nodiscard]] bool empty() const { return m_view.empty(); }
 };
 

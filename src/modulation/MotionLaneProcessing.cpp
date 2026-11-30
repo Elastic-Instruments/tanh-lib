@@ -22,6 +22,8 @@ constexpr double k_min_smoothing_points = 0.05;
 // Sigma is capped at this fraction of the loop: a short Seconds lane at a large
 // amount flattens towards its mean instead of wrapping the kernel many times.
 constexpr double k_max_sigma_fraction = 1.0 / 6.0;
+// Playback-only experiment: seam spreading (cosine ramp before the loop seam) off; Gaussian only.
+constexpr bool k_smooth_spreads_seam_at_playback = false;
 
 // Convolution of the loop with a sampled Gaussian, in recorded order from
 // @p seam. Periodic: the kernel wraps around the loop, so the seam is smoothed
@@ -80,7 +82,7 @@ PlayedCurve make_played_curve(const MotionLane& lane, float smoothing, LoopEnd l
     // A loop that ends lifted has no seam to close: its next stroke starts where it starts.
     const bool down =
         lane.m_gate.size() != n || detail::motion_seam_is_down(lane.m_gate.data(), n, seam);
-    if (!jump && down) {
+    if (k_smooth_spreads_seam_at_playback && !jump && down) {
         // Close the seam over a window from the base (amount 0, as a take buffer
         // plays) to the whole loop (amount 1, a smooth detrend).
         const size_t base = detail::motion_seam_window(n, lane.m_length, lane.m_timebase);

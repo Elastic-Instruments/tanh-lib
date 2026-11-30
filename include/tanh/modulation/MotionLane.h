@@ -64,8 +64,9 @@ struct TANH_API MotionLane {
     }
     [[nodiscard]] bool empty() const { return num_points() == 0; }
 
-    /// Evaluate the lane at @p phase (seconds or beats; wrapped into the loop).
-    [[nodiscard]] MotionPoint sample(double phase) const;
+    /// Evaluate at @p phase (seconds or beats). Default wraps into the loop; @p clamp_ends uses
+    /// clamped Catmull-Rom (LoopEnd::Jump) without connecting the end back to the start.
+    [[nodiscard]] MotionPoint sample(double phase, bool clamp_ends = false) const;
 
     /// Serialise as version 2: every channel quantised to a uint16 array in "channels", the
     /// gate as [index, value] edges, plus take_id, timebase, rate, length, anchor and, when

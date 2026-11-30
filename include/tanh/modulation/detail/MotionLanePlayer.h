@@ -84,6 +84,7 @@ private:
         double m_anchor = 0.0;
         bool m_transformed = false;
         bool m_open_gate = false;
+        bool m_loop_jump = false;
         [[nodiscard]] bool empty() const { return m_num_points == 0 || !(m_length > 0.0); }
     };
 

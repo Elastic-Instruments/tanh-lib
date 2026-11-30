@@ -15,7 +15,9 @@ MotionLane render_motion_path(const MotionLane& lane,
                               const MotionTransform* transform,
                               uint64_t settings,
                               size_t num_points,
-                              size_t num_channels) {
+                              size_t num_channels,
+                              LoopEnd loop_end) {
+    const bool open_loop = loop_end == LoopEnd::Jump;  // no wrap across the loop ends when drawing
     if (transform == nullptr || num_points == 0) { return lane; }
     const MotionTransformInfo info = transform->info(settings);
     if (!info.m_active) { return lane; }
@@ -37,7 +39,7 @@ MotionLane render_motion_path(const MotionLane& lane,
         p.m_values.fill(0.5f);
         p.m_gate = 1;
         if (take) {
-            p = lane.sample(u * lane.m_length);
+            p = lane.sample(u * lane.m_length, open_loop);
             if (info.m_opens_gate) { p.m_gate = 1; }
         }
         transform->place(settings, u, std::span<float>(p.m_values.data(), channels));

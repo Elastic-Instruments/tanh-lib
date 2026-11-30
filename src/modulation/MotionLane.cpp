@@ -74,20 +74,46 @@ float catmull_rom_wrap(const float* points, size_t n, double index) {
     return static_cast<float>(std::clamp(v, 0.0, 1.0));
 }
 
+float catmull_rom_clamped(const float* points, size_t n, double index) {
+    if (n == 0) { return 0.0f; }
+    if (n == 1) { return points[0]; }
+    const double last = static_cast<double>(n - 1);
+    const double idx = std::clamp(index, 0.0, last);
+    const auto i1 = static_cast<size_t>(idx);
+    const double u = idx - static_cast<double>(i1);
+    const size_t i0 = i1 > 0 ? i1 - 1 : i1;
+    const size_t i2 = i1 + 1 < n ? i1 + 1 : i1;
+    const size_t i3 = i1 + 2 < n ? i1 + 2 : i2;
+    const double p0 = points[i0];
+    const double p1 = points[i1];
+    const double p2 = points[i2];
+    const double p3 = points[i3];
+    const double v =
+        p1 +
+        (0.5 * u *
+         (p2 - p0 +
+          u * ((2.0 * p0) - (5.0 * p1) + (4.0 * p2) - p3 + (u * ((3.0 * (p1 - p2)) + p3 - p0)))));
+    return static_cast<float>(std::clamp(v, 0.0, 1.0));
+}
+
 }  // namespace detail
 
-MotionPoint MotionLane::sample(double phase) const {
+MotionPoint MotionLane::sample(double phase, bool clamp_ends) const {
     const size_t n = num_points();
     if (n == 0 || !(m_length > 0.0)) { return {}; }
-    const double idx = detail::wrap_phase(phase, m_length) * static_cast<double>(n) / m_length;
+    const double rel =
+        clamp_ends ? std::clamp(phase, 0.0, m_length) : detail::wrap_phase(phase, m_length);
+    const double idx = rel * static_cast<double>(n) / m_length;
     auto gi = static_cast<size_t>(idx);
     if (gi >= n) { gi = n - 1; }
     MotionPoint point{.m_gate = gi < m_gate.size() ? m_gate[gi] : uint8_t{0}};
     const size_t channels = std::min(num_channels(), k_motion_max_channels);
     for (size_t c = 0; c < channels; ++c) {
-        point.m_values[c] = m_channels[c].size() == n
-                                ? detail::catmull_rom_wrap(m_channels[c].data(), n, idx)
-                                : 0.0f;
+        point.m_values[c] =
+            m_channels[c].size() == n
+                ? (clamp_ends ? detail::catmull_rom_clamped(m_channels[c].data(), n, idx)
+                              : detail::catmull_rom_wrap(m_channels[c].data(), n, idx))
+                : 0.0f;
     }
     return point;
 }

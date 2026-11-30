@@ -81,6 +81,7 @@ MotionLanePlayer::View MotionLanePlayer::view_of(const MotionLaneSource& source,
             v.m_length = bars * bar_beats;
             v.m_anchor = 0.0;
         }
+        v.m_loop_jump = source.m_loop_jump;
     }
     if (!info.m_active) { return v; }
     if (info.m_uses_lane && !v.empty()) {
@@ -212,9 +213,13 @@ void MotionLanePlayer::evaluate(double phase,
                                 MotionValues& values) const TANH_NONBLOCKING_FUNCTION {
     const double index = phase * static_cast<double>(m_view.m_num_points) / m_view.m_length;
     for (size_t c = 0; c < m_num_channels; ++c) {
-        values[c] = m_view.m_channels[c] != nullptr
-                        ? catmull_rom_wrap(m_view.m_channels[c], m_view.m_num_points, index)
-                        : 0.5f;
+        if (m_view.m_channels[c] == nullptr) {
+            values[c] = 0.5f;
+            continue;
+        }
+        values[c] = m_view.m_loop_jump
+                        ? catmull_rom_clamped(m_view.m_channels[c], m_view.m_num_points, index)
+                        : catmull_rom_wrap(m_view.m_channels[c], m_view.m_num_points, index);
     }
     if (m_view.m_transformed && m_transform != nullptr) {
         m_transform->place(m_transform_settings,
@@ -239,7 +244,13 @@ bool MotionLanePlayer::render(uint32_t i,
     const bool wrapped =
         m_step > 0.0 ? p < m_last_render_phase - half : p > m_last_render_phase + half;
     m_last_render_phase = p;
-    if (wrapped) { m_ramp_restart = true; }
+    if (wrapped) {
+        m_ramp_restart = true;
+        if (m_view.m_loop_jump) {
+            evaluate(p, m_ramp_to);
+            m_ramp_from = m_ramp_to;
+        }
+    }
     bool tick = false;
     if (m_ramp_restart || m_ramp_position >= m_interval) {
         if (m_ramp_restart) {
@@ -249,7 +260,14 @@ bool MotionLanePlayer::render(uint32_t i,
         m_ramp_from = m_ramp_to;
         double ahead = m_segment_phase + ((k + m_interval) * m_step);
         if (ahead < 0.0 || ahead >= length) { ahead = wrap_phase(ahead, length); }
-        evaluate(ahead, m_ramp_to);
+        const bool crosses_seam =
+            m_view.m_loop_jump && m_step != 0.0 &&
+            ((m_step > 0.0 && ahead + 1e-12 < p) || (m_step < 0.0 && ahead - 1e-12 > p));
+        if (crosses_seam) {
+            evaluate(p, m_ramp_to);
+        } else {
+            evaluate(ahead, m_ramp_to);
+        }
         m_ramp_position = 0;
         tick = true;
     }

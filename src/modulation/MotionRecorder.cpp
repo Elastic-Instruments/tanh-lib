@@ -137,7 +137,8 @@ MotionLane MotionRecorder::played_path(size_t num_points) const {
                               m_transform,
                               transform_settings(),
                               num_points,
-                              m_num_channels);
+                              m_num_channels,
+                              loop_end());
 }
 
 MotionSnapshot MotionRecorder::snapshot() const TANH_NONBLOCKING_FUNCTION {
@@ -185,7 +186,12 @@ void MotionRecorder::apply_commands() TANH_NONBLOCKING_FUNCTION {
                 if (m_takes.active()) { on_take(m_takes.end()); }
                 if (c.m_kind == CommandKind::Stop) { m_play_enabled = false; }
                 break;
-            case CommandKind::Play: m_play_enabled = true; break;
+            case CommandKind::Play:
+                m_armed = false;
+                m_force_start = false;
+                if (m_takes.active()) { on_take(m_takes.end()); }
+                m_play_enabled = true;
+                break;
             case CommandKind::PlaybackLength: m_playback_length = c.m_length; break;
             case CommandKind::Reverse: m_reverse = c.m_arg != 0; break;
         }

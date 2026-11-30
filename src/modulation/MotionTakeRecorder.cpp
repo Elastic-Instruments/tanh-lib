@@ -291,49 +291,51 @@ void MotionTakeRecorder::fill_gaps() TANH_NONBLOCKING_FUNCTION {
     }
 }
 
-// A free take loops without a pause: drop the points before the finger first moves and after
-// it last moved (each run kept down to one point), then stretch it onto whole bars. A take that
-// recorded until it was stopped keeps every point from the touch to its last release (the pauses
-// between its strokes are the drawing's) and one lifted point of the pause before the stop.
+// FreeTake::Gesture: trim still tails, publish from the first move (no point before it).
+// FreeTake::UntilStopped: keep strokes and pauses; trim only the idle tail before disarm.
 MotionTakeRecorder::Event MotionTakeRecorder::finish_free() TANH_NONBLOCKING_FUNCTION {
     m_active = false;
     size_t n = m_count;
-    // Until stopped: it ends where its last stroke ended, not after the pause before the stop.
-    while (m_until_stopped && n > 0 && m_gate[n - 1] == 0) { --n; }
-    if (n < k_motion_min_points) { return Event::Dropped; }
-    if (n < m_count) { ++n; }  // one lifted point: the last stroke does not flow into the first
-    auto distance = [&](size_t i, size_t j) {
-        double d = 0.0;
-        for (size_t c = 0; c < m_num_channels; ++c) {
-            const float* v = channel(c);
-            d += std::abs(static_cast<double>(v[i]) - v[j]);
+    if (m_until_stopped) {
+        while (n > 0 && m_gate[n - 1] == 0) { --n; }
+        if (n < k_motion_min_points) { return Event::Dropped; }
+        if (n < m_count) {
+            ++n;  // one lifted point: the last stroke does not flow into the first
         }
-        return d;
-    };
-    size_t first = m_until_stopped ? n : 0;
-    while (first < n && distance(first, 0) <= k_still_distance) { ++first; }
-    if (first < n) {  // it moved; a held position is kept as it is
-        size_t last = n - 1;
-        while (last > 0 && distance(last, n - 1) <= k_still_distance) { --last; }
-        const size_t begin = first - 1;
-        const size_t end = std::min(n, std::max(last + 2, first + 1));
-        if (begin > 0) {
-            const auto from = static_cast<std::ptrdiff_t>(begin);
-            const auto to = static_cast<std::ptrdiff_t>(end);
+    } else {
+        if (n < k_motion_min_points) { return Event::Dropped; }
+        auto point_distance = [&](size_t i, size_t j) {
+            double d = 0.0;
             for (size_t c = 0; c < m_num_channels; ++c) {
-                std::copy(channel(c) + from, channel(c) + to, channel(c));
+                const float* v = channel(c);
+                d += std::abs(static_cast<double>(v[i]) - v[j]);
             }
-            std::copy(m_gate.begin() + from, m_gate.begin() + to, m_gate.begin());
+            return d;
+        };
+        size_t first = 0;
+        while (first < n && point_distance(first, 0) <= k_still_distance) { ++first; }
+        if (first < n) {
+            size_t last = n - 1;
+            while (last > 0 && point_distance(last, n - 1) <= k_still_distance) { --last; }
+            const size_t end = std::min(n, std::max(last + 2, first + 1));
+            if (first > 0) {
+                const auto from = static_cast<std::ptrdiff_t>(first);
+                const auto to = static_cast<std::ptrdiff_t>(end);
+                for (size_t c = 0; c < m_num_channels; ++c) {
+                    std::copy(channel(c) + from, channel(c) + to, channel(c));
+                }
+                std::copy(m_gate.begin() + from, m_gate.begin() + to, m_gate.begin());
+            }
+            m_line += static_cast<double>(first) * m_tick_step;
+            n = end - first;
         }
-        m_line += static_cast<double>(begin) * m_tick_step;
-        n = end - begin;
+        if (n < k_motion_min_points) { return Event::Dropped; }
     }
-    if (n < k_motion_min_points) { return Event::Dropped; }
     const double beats = static_cast<double>(n) * m_tick_step;
     m_length = snap_bars(beats / m_bar_beats) * m_bar_beats;
     m_anchor = wrap_phase(std::round(m_line / m_bar_beats) * m_bar_beats, m_length);
     m_num_points = n;
-    m_seam = 0;
+    m_seam = 0;  // open path, not a Bars loop replace stroke
     return Event::Finished;
 }
 

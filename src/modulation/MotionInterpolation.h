@@ -21,4 +21,7 @@ namespace thl::inline THL_ABI_NAMESPACE::modulation::detail {
 /// clamped to [0, 1]. Returns 0 for n == 0.
 [[nodiscard]] float catmull_rom_wrap(const float* points, size_t n, double index);
 
+/// Catmull-Rom without wrapping across the ends (LoopEnd::Jump).
+[[nodiscard]] float catmull_rom_clamped(const float* points, size_t n, double index);
+
 }  // namespace thl::inline THL_ABI_NAMESPACE::modulation::detail
