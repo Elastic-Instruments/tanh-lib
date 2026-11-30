@@ -239,7 +239,8 @@ MotionTakeRecorder::Event MotionTakeRecorder::step(bool live,
 }
 
 // Replace: the stroke that just ended is the loop. Every point it did not draw holds its last
-// position, down; the step back to its first point is the seam. Bounded: one pass over the loop.
+// position, down. Bounded: one pass over the loop. complete_loop rotates the published buffers
+// so index 0 is this stroke's first point.
 void MotionTakeRecorder::hold_rest() TANH_NONBLOCKING_FUNCTION {
     m_stroke_open = false;
     m_full = true;
@@ -252,6 +253,24 @@ void MotionTakeRecorder::hold_rest() TANH_NONBLOCKING_FUNCTION {
     m_seam = m_stroke_start;
 }
 
+// Rotate published Replace buffers so index 0 is the finger-down point; the wrap is the seam.
+// The working grid stays on the loop line (the next stroke still writes at the transport).
+void MotionTakeRecorder::align_replace_to_stroke() TANH_NONBLOCKING_FUNCTION {
+    if (!m_replace) { return; }
+    const size_t n = m_capacity;
+    const size_t origin = m_stroke_start;
+    if (origin == 0 || origin >= n) { return; }
+    auto rotate_left = [origin, n](auto* p) {
+        std::reverse(p, p + origin);
+        std::reverse(p + origin, p + n);
+        std::reverse(p, p + n);
+    };
+    for (size_t c = 0; c < m_num_channels; ++c) { rotate_left(out_channel(c)); }
+    rotate_left(m_out_gate.data());
+    m_anchor = wrap_phase(m_line + (static_cast<double>(origin) * m_tick_step), m_length);
+    m_seam = 0;
+}
+
 // A BarsN take as a whole loop: the rest of a first pass is lifted at the last position.
 MotionTakeRecorder::Event MotionTakeRecorder::complete_loop(Event event) TANH_NONBLOCKING_FUNCTION {
     if (!m_full) {
@@ -259,6 +278,7 @@ MotionTakeRecorder::Event MotionTakeRecorder::complete_loop(Event event) TANH_NO
         m_full = true;
     }
     fill_gaps();
+    align_replace_to_stroke();
     if (event == Event::Finished) { m_active = false; }
     return event;
 }

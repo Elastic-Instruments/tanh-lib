@@ -66,7 +66,8 @@ struct MotionTakeStart {
  *   still; the take itself keeps them lifted, so a later stroke splits a stretch cleanly.
  *   BarsTake::Replace starts the loop over with every touch instead: the stroke from the point
  *   where the finger came down and, released before the loop is full, its last position held
- *   (gate 1) over every other point; the seam is where the stroke began.
+ *   (gate 1) over every other point. The published loop is rotated so index 0 is that first
+ *   touch (phase 0 = finger); the wrap back onto it is the seam.
  *
  * A take never touched is Cancelled. take() is valid from a Revision or Finished until the
  * next start(). Real-time safe after prepare().
@@ -120,6 +121,7 @@ private:
     void seed(const MotionLoopView& seed) TANH_NONBLOCKING_FUNCTION;
     void fill_gaps() TANH_NONBLOCKING_FUNCTION;
     void hold_rest() TANH_NONBLOCKING_FUNCTION;
+    void align_replace_to_stroke() TANH_NONBLOCKING_FUNCTION;
 
     MotionRecorderConfig m_config;
     std::vector<float> m_values;  // channel c at c * m_max_points

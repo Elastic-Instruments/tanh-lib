@@ -299,15 +299,14 @@ TEST(MotionTakeRecorder, ReplaceTakeHoldsTheLastPositionForTheRest) {
     const MotionLoopView take = r.m_rec->take();
     ASSERT_EQ(take.m_num_points, 400u);
     for (size_t i = 0; i < 400; ++i) { ASSERT_EQ(take.m_gate[i], 1) << i; }
-    EXPECT_EQ(take.m_channels[0][120], 0.2f);  // the stroke: points 100 to 199
-    EXPECT_EQ(take.m_channels[0][180], 0.6f);
-    EXPECT_EQ(take.m_channels[0][200], 0.6f);  // held to the loop line
+    EXPECT_EQ(take.m_channels[0][20], 0.2f);  // the stroke, now at index 0: points 0 to 99
+    EXPECT_EQ(take.m_channels[0][80], 0.6f);
+    EXPECT_EQ(take.m_channels[0][100], 0.6f);  // held for the rest of the loop
     EXPECT_EQ(take.m_channels[0][399], 0.6f);
-    EXPECT_EQ(take.m_channels[0][0], 0.6f);  // and around it, up to the stroke
-    EXPECT_EQ(take.m_channels[0][99], 0.6f);
-    EXPECT_EQ(take.m_channels[1][50], 0.7f);
-    EXPECT_EQ(take.m_seam, 100u);
-    EXPECT_TRUE(r.m_rec->active());  // until end()
+    EXPECT_EQ(take.m_channels[1][350], 0.7f);
+    EXPECT_EQ(take.m_seam, 0u);
+    EXPECT_DOUBLE_EQ(take.m_anchor, 1.0);  // phase 0 is the finger (beat 1)
+    EXPECT_TRUE(r.m_rec->active());        // until end()
 }
 
 TEST(MotionTakeRecorder, ReplaceTakeStartsOverWithEveryTouch) {
@@ -355,7 +354,8 @@ TEST(MotionTakeRecorder, ReplaceTakeEndsWithTheFingerDown) {
         ASSERT_EQ(take.m_channels[0][i], 0.4f) << i;
         ASSERT_EQ(take.m_gate[i], 1) << i;
     }
-    EXPECT_EQ(take.m_seam, 100u);
+    EXPECT_EQ(take.m_seam, 0u);
+    EXPECT_DOUBLE_EQ(take.m_anchor, 1.0);
 }
 
 TEST(MotionTakeRecorder, ReplaceTakeNeverTouchedIsCancelled) {
