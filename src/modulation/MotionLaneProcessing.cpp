@@ -69,6 +69,32 @@ std::vector<float> smooth_gaussian(const std::vector<float>& in,
     return out;
 }
 
+// The Gaussian pulls extrema toward the mean (a drawn 8 shrinks). Map each channel back onto
+// its original min..max when enough of the shape survived; a flattened channel stays averaged.
+void restore_channel_extent(const std::vector<float>& original, std::vector<float>& smoothed) {
+    const size_t n = original.size();
+    if (n == 0 || n != smoothed.size()) { return; }
+    float o_min = original[0];
+    float o_max = original[0];
+    float s_min = smoothed[0];
+    float s_max = smoothed[0];
+    for (size_t i = 1; i < n; ++i) {
+        o_min = std::min(o_min, original[i]);
+        o_max = std::max(o_max, original[i]);
+        s_min = std::min(s_min, smoothed[i]);
+        s_max = std::max(s_max, smoothed[i]);
+    }
+    const float o_span = o_max - o_min;
+    const float s_span = s_max - s_min;
+    constexpr float k_min_span = 1.0e-4f;
+    constexpr float k_min_kept = 0.08f;  // skip if the kernel flattened the channel
+    if (o_span < k_min_span || s_span < k_min_span || s_span < (k_min_kept * o_span)) { return; }
+    const float scale = o_span / s_span;
+    for (float& v : smoothed) {
+        v = std::clamp(o_min + ((v - s_min) * scale), 0.0f, 1.0f);
+    }
+}
+
 }  // namespace
 
 PlayedCurve make_played_curve(const MotionLane& lane, float smoothing, LoopEnd loop_end) {
@@ -99,8 +125,10 @@ PlayedCurve make_played_curve(const MotionLane& lane, float smoothing, LoopEnd l
     const double sigma = std::min(max_sigma * amount * amount * points_per_unit,
                                   k_max_sigma_fraction * static_cast<double>(n));
     if (sigma >= k_min_smoothing_points) {
-        for (auto& channel : curve.m_channels) {
-            channel = smooth_gaussian(channel, sigma, seam, !jump);
+        const auto unsmoothed = curve.m_channels;
+        for (size_t c = 0; c < curve.m_channels.size(); ++c) {
+            curve.m_channels[c] = smooth_gaussian(unsmoothed[c], sigma, seam, !jump);
+            restore_channel_extent(unsmoothed[c], curve.m_channels[c]);
         }
     }
     return curve;

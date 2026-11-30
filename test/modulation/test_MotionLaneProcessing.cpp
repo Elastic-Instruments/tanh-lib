@@ -2,6 +2,7 @@
 #include <tanh/modulation/MotionLane.h>
 #include <tanh/modulation/MotionLaneProcessing.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 
@@ -69,6 +70,32 @@ TEST(MotionLaneProcessing, SmoothingStaysInRangeAndAverages) {
         ASSERT_LE(v, 1.0f);
     }
     EXPECT_NEAR(curve.m_channels[0][100], 0.5f, 0.05f);  // the alternation averages out
+}
+
+TEST(MotionLaneProcessing, SmoothingKeepsTheDrawnExtent) {
+    MotionLane lane;
+    lane.m_channels.resize(2);
+    lane.m_timebase = MotionTimebase::Beats;
+    lane.m_length = 4.0;
+    lane.m_rate = 50.0;
+    constexpr size_t n = 200;
+    constexpr float k_radius = 0.3f;
+    for (size_t i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(n);
+        const float a = 6.283185307f * t;
+        lane.m_channels[0].push_back(0.5f + (k_radius * std::sin(a)));
+        lane.m_channels[1].push_back(0.5f + (k_radius * std::cos(a)));
+        lane.m_gate.push_back(1);
+    }
+    const auto curve = make_played_curve(lane, 1.0f, LoopEnd::Jump);
+    const auto [x_min, x_max] =
+        std::minmax_element(curve.m_channels[0].begin(), curve.m_channels[0].end());
+    const auto [y_min, y_max] =
+        std::minmax_element(curve.m_channels[1].begin(), curve.m_channels[1].end());
+    EXPECT_NEAR(*x_min, 0.2f, 0.02f);
+    EXPECT_NEAR(*x_max, 0.8f, 0.02f);
+    EXPECT_NEAR(*y_min, 0.2f, 0.02f);
+    EXPECT_NEAR(*y_max, 0.8f, 0.02f);
 }
 
 TEST(MotionLaneProcessing, TooShortLanesPlayRaw) {

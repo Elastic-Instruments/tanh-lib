@@ -29,7 +29,8 @@ struct PlayedCurve {
  * that grows from 150 ms (0.3 beat) at 0 to the whole loop at 1. Then every channel goes
  * through a zero-phase Gaussian of sigma = smoothing² × half a beat (250 ms for
  * Seconds lanes), at most a sixth of the loop: circular for Smooth, mirrored at
- * the seam for Jump. Values stay in [0, 1]. Allocates (message thread).
+ * the seam for Jump. Each channel is then mapped back onto its original min..max
+ * so a drawn gesture keeps its size. Values stay in [0, 1]. Allocates (message thread).
  */
 [[nodiscard]] TANH_API PlayedCurve make_played_curve(const MotionLane& lane,
                                                      float smoothing,
