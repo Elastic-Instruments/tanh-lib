@@ -818,7 +818,7 @@ TEST(MotionRecorder, PlaybackLengthStretchesATakeOntoBars) {
     record_free_take(r, 1.0, 0.5f);
     r.m_rec.service();
     const double recorded = r.m_rec.lane().m_length;
-    EXPECT_DOUBLE_EQ(recorded, 4.0);  // two beats of gesture: one bar
+    EXPECT_DOUBLE_EQ(recorded, 2.0);  // two beats of gesture: half a bar
 
     // Two bars: half speed, on the beat clock.
     EXPECT_TRUE(r.m_rec.set_playback_length(LoopLength::bars(2)));

@@ -24,10 +24,10 @@ constexpr double k_tick_eps = 1e-9;
 // channels' |d|) of its first or last point: finger jitter, no move.
 constexpr double k_still_distance = 0.002;
 
-// Nearest of 1, 2, 4, 8, 16 bars by ratio (log2), so the stretch is the smallest.
+// Nearest of 1/4, 1/2, 1, 2, 4, 8, 16 bars by ratio (log2), so the stretch is the smallest.
 double snap_bars(double bars) {
     if (!(bars > 0.0)) { return 1.0; }
-    return std::exp2(std::clamp(std::round(std::log2(bars)), 0.0, 4.0));
+    return std::exp2(std::clamp(std::round(std::log2(bars)), -2.0, 4.0));
 }
 
 }  // namespace
@@ -352,8 +352,11 @@ MotionTakeRecorder::Event MotionTakeRecorder::finish_free() TANH_NONBLOCKING_FUN
         if (n < k_motion_min_points) { return Event::Dropped; }
     }
     const double beats = static_cast<double>(n) * m_tick_step;
-    m_length = snap_bars(beats / m_bar_beats) * m_bar_beats;
-    m_anchor = wrap_phase(std::round(m_line / m_bar_beats) * m_bar_beats, m_length);
+    const double snapped = snap_bars(beats / m_bar_beats);
+    m_length = snapped * m_bar_beats;
+    // A whole-bar length starts on a bar line. A quarter or a half starts on that division.
+    const double grid = (snapped < 1.0 ? snapped : 1.0) * m_bar_beats;
+    m_anchor = wrap_phase(std::round(m_line / grid) * grid, m_length);
     m_num_points = n;
     m_seam = 0;  // open path, not a Bars loop replace stroke
     return Event::Finished;

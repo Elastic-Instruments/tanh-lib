@@ -87,7 +87,7 @@ TEST(MotionRecorderFreeTakes, LengthSnapsToTheNearestBarCount) {
     r.play_at(0);
     EXPECT_DOUBLE_EQ(free_take(r, k_bar / 4, k_bar * 13 / 10, 4800).m_length, 4.0);
     EXPECT_DOUBLE_EQ(free_take(r, 4 * k_bar, k_bar * 16 / 5, 4800).m_length, 16.0);
-    EXPECT_DOUBLE_EQ(free_take(r, 9 * k_bar, k_bar * 6 / 10, 4800).m_length, 4.0);
+    EXPECT_DOUBLE_EQ(free_take(r, 9 * k_bar, k_bar * 6 / 10, 4800).m_length, 2.0);
 }
 
 TEST(MotionRecorderFreeTakes, EndsAfterSixteenBarsWithTheFingerDown) {
@@ -126,7 +126,7 @@ TEST(MotionRecorderFreeTakes, DisarmAndStopKeepTheTake) {
     r.step();
     r.m_pad.release(1);
     ASSERT_TRUE(r.m_rec.service());
-    EXPECT_DOUBLE_EQ(r.m_rec.lane().m_length, 4.0);  // 0.7 bars -> 1
+    EXPECT_DOUBLE_EQ(r.m_rec.lane().m_length, 2.0);  // 0.7 bars -> 1/2
     EXPECT_FALSE(r.m_rec.snapshot().m_playing);
 }
 

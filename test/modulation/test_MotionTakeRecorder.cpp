@@ -461,7 +461,7 @@ TEST(MotionTakeRecorder, UntilStoppedTakeThatFillsUpInAPauseEndsWithItsLastStrok
     Event e = Event::None;
     for (int i = 0; i < 70 && e == Event::None; ++i) { e = r.run(k_beat, false); }
     EXPECT_EQ(e, Event::Finished);
-    EXPECT_DOUBLE_EQ(r.m_rec->take().m_length, 4.0);  // one beat: one bar
+    EXPECT_DOUBLE_EQ(r.m_rec->take().m_length, 1.0);  // one beat: a quarter bar
     EXPECT_EQ(r.m_rec->take().m_num_points, 101u);
 }
 
@@ -522,7 +522,9 @@ TEST(MotionTakeRecorder, FreeTakeDropsItsStillEnds) {
 }
 
 TEST(MotionTakeRecorder, FreeLengthSnapsToTheNearestBarCount) {
-    const std::vector<std::pair<double, double>> cases{{5.0, 4.0},
+    const std::vector<std::pair<double, double>> cases{{1.0, 1.0},
+                                                       {2.0, 2.0},
+                                                       {5.0, 4.0},
                                                        {7.0, 8.0},
                                                        {11.0, 8.0},
                                                        {13.0, 16.0},
@@ -565,7 +567,7 @@ TEST(MotionTakeRecorder, EndKeepsAFreeTakeWhereItIs) {
     ASSERT_EQ(r.start(LoopLength::free(), 0.0), MotionTakeRecorder::Start::Started);
     for (int i = 0; i < 200; ++i) { (void)r.run(240, true, static_cast<float>(i) / 200.0f, 0.5f); }
     EXPECT_EQ(r.m_rec->end(), Event::Finished);
-    EXPECT_DOUBLE_EQ(r.m_rec->take().m_length, 4.0);
+    EXPECT_DOUBLE_EQ(r.m_rec->take().m_length, 2.0);  // two beats: half a bar
 }
 
 TEST(MotionTakeRecorder, FreeProgressRunsToTheNextBarCount) {
