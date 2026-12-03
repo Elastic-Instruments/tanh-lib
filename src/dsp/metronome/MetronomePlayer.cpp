@@ -51,49 +51,75 @@ void MetronomePlayerImpl::prepare(const double& sample_rate,
     m_sample_rate = sample_rate;
 }
 
+void MetronomePlayerImpl::set_run(Run run) noexcept { m_run = run; }
+
 void MetronomePlayerImpl::process(thl::core::BufferView buffer, uint32_t modulation_offset) {
+    const auto& info = m_clock.block_info();
+    render(buffer,
+           info.m_beat_position,
+           info.m_beats_per_sample,
+           info.m_sig_num,
+           info.m_sig_denom,
+           m_clock.is_playing(),
+           modulation_offset);
+}
+
+void MetronomePlayerImpl::process_at(thl::core::BufferView buffer,
+                                     double beat,
+                                     double beats_per_sample,
+                                     int sig_num,
+                                     int sig_denom,
+                                     uint32_t modulation_offset) {
+    render(buffer, beat, beats_per_sample, sig_num, sig_denom, beats_per_sample > 0.0,
+           modulation_offset);
+}
+
+void MetronomePlayerImpl::render(thl::core::BufferView buffer,
+                                 double beat_start,
+                                 double bps,
+                                 int sig_num,
+                                 int sig_denom,
+                                 bool clock_playing,
+                                 uint32_t modulation_offset) {
     const auto frame_count = static_cast<uint32_t>(buffer.get_num_samples());
     const auto num_channels = buffer.get_num_channels();
     const bool enabled = get_parameter_bool(Enabled, modulation_offset);
+    // 0 writes nothing: no new click, and a click that is still ringing is not added.
+    const bool audible = get_parameter_float(Gain, modulation_offset) > 0.0f;
+    const int num = sig_num > 0 ? sig_num : 4;
+    const int den = sig_denom > 0 ? sig_denom : 4;
+    const double bar_size = transport::beats_per_division(transport::Division::Bar, num, den);
+
+    const bool follow = m_run == Run::FollowClock;
+    const bool recording = m_run == Run::Recording;
     // The clock's resolved slope, not bpm / (60 * sample rate): a block the clock
     // re-sloped onto the previous one's end places its clicks where its beats are,
-    // so a boundary on a block edge sounds once.
-    const double bps = m_clock.block_info().m_beats_per_sample;
-    const bool playing = enabled && m_clock.is_playing() && bps > 0.0;
+    // so a boundary on a block edge sounds once. Recording follows the beat it was
+    // given even when that clock is stopped.
+    const bool schedule =
+        enabled && bps > 0.0 && bar_size > 0.0 && (follow ? clock_playing : recording);
 
-    const auto sig_num = m_clock.sig_num();
-    const auto sig_denom = m_clock.sig_denom();
-    const double bar_size =
-        transport::beats_per_division(transport::Division::Bar, sig_num, sig_denom);
-    const double beat_start = m_clock.beat_at_sample(0);
+    const auto rhythm = recording
+                            ? transport::Division::Beat
+                            : transport::division_from_int(get_parameter_int(Rhythm, modulation_offset));
+    const double div_size = transport::beats_per_division(rhythm, num, den);
+    const bool div_distinct = div_size != bar_size && div_size > 0.0;
 
-    const auto rhythm = transport::division_from_int(get_parameter_int(Rhythm, modulation_offset));
-    const double div_size = transport::beats_per_division(rhythm, sig_num, sig_denom);
-    const bool div_distinct = (div_size != bar_size);
+    // The same bar line and the same truncated sample as FilePlayer::launch_sample.
+    double next_bar = transport::next_division_beat(beat_start, transport::Division::Bar, num, den);
+    double next_div =
+        div_distinct ? transport::next_division_beat(beat_start, rhythm, num, den) : 0.0;
 
-    // Track the next upcoming boundary as both a beat position and the
-    // corresponding sample offset. Recompute the offset after each crossing so
-    // multiple boundaries within the same block all fire (matters for fast
-    // subdivisions or offline rendering with large blocks).
-    double next_bar = std::ceil(beat_start / bar_size) * bar_size;
-    double next_div = div_distinct ? std::ceil(beat_start / div_size) * div_size : 0.0;
-
-    // A boundary belongs to this block if it lies before the block's end beat
-    // (half-open, as division_in_block()), so rounding never puts it in both.
-    const double beat_end = beat_start + (static_cast<double>(frame_count) * bps);
     const auto offset_for = [&](double next_beat) -> uint32_t {
-        if (!(next_beat < beat_end)) { return frame_count; }
-        const double s = (next_beat - beat_start) / bps;
-        if (s < 0.0) { return 0u; }
-        return std::min(static_cast<uint32_t>(s), frame_count - 1);
+        return transport::sample_at_beat(beat_start, bps, next_beat, frame_count);
     };
 
-    uint32_t bar_off = playing ? offset_for(next_bar) : frame_count;
-    uint32_t div_off = (playing && div_distinct) ? offset_for(next_div) : frame_count;
+    uint32_t bar_off = schedule ? offset_for(next_bar) : frame_count;
+    uint32_t div_off = schedule && div_distinct ? offset_for(next_div) : frame_count;
 
     for (uint32_t i = 0; i < frame_count; ++i) {
         if (bar_off < frame_count && i == bar_off) {
-            trigger_accent();
+            if (audible) { trigger_accent(); }
             next_bar += bar_size;
             bar_off = offset_for(next_bar);
             // A division boundary that coincides with a bar is absorbed by the
@@ -103,12 +129,13 @@ void MetronomePlayerImpl::process(thl::core::BufferView buffer, uint32_t modulat
                 div_off = offset_for(next_div);
             }
         } else if (div_distinct && div_off < frame_count && i == div_off) {
-            trigger_click();
+            if (audible) { trigger_click(); }
             next_div += div_size;
             div_off = offset_for(next_div);
         }
 
         const float s = tick_voices();
+        if (!audible) { continue; }
         for (size_t ch = 0; ch < num_channels; ++ch) { buffer.get_write_pointer(ch)[i] += s; }
     }
 }
@@ -118,12 +145,14 @@ void MetronomePlayerImpl::process(thl::core::BufferView buffer, uint32_t modulat
 void MetronomePlayerImpl::trigger_accent() {
     const auto sr = static_cast<float>(m_sample_rate);
     const float gain = get_parameter_float(Gain) * k_accent_gain_factor;
+    if (!(gain > 0.0f)) { return; }
     pick_voice().trigger(sr, k_accent_freq, gain, k_accent_decay_ms);
 }
 
 void MetronomePlayerImpl::trigger_click() {
     const auto sr = static_cast<float>(m_sample_rate);
     const float gain = get_parameter_float(Gain) * k_click_gain_factor;
+    if (!(gain > 0.0f)) { return; }
     pick_voice().trigger(sr, k_click_freq, gain, k_click_decay_ms);
 }
 

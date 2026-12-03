@@ -69,6 +69,38 @@ enum class Division {
     return next < end;
 }
 
+/// The next boundary of @p div at or after @p beat (a beat already on one stays).
+[[nodiscard]] inline double next_division_beat(double beat,
+                                               Division div,
+                                               int sig_num,
+                                               int sig_denom) TANH_NONBLOCKING_FUNCTION {
+    const double size = beats_per_division(div, sig_num, sig_denom);
+    if (!(size > 0.0)) { return beat; }
+    return std::ceil(beat / size) * size;
+}
+
+/**
+ * @brief Sample of @p beat in the block that starts at @p beat_start.
+ *
+ * Truncates toward zero: the sample that has already started when the beat
+ * arrives, so an exact sample stays and a beat in the last fraction of the
+ * block still belongs to it. @p frame_count when @p beat is at or past the
+ * block end (half-open, one click per boundary). Sample 0 when the beat is at
+ * or before the start, or the clock is not moving.
+ */
+[[nodiscard]] inline uint32_t sample_at_beat(double beat_start,
+                                             double beats_per_sample,
+                                             double beat,
+                                             uint32_t frame_count) TANH_NONBLOCKING_FUNCTION {
+    if (frame_count == 0 || !(beats_per_sample > 0.0) || !(beat > beat_start)) { return 0u; }
+    const double end = beat_start + static_cast<double>(frame_count) * beats_per_sample;
+    if (!(beat < end)) { return frame_count; }
+    const double s = (beat - beat_start) / beats_per_sample;
+    if (s < 0.0) { return 0u; }
+    const auto at = static_cast<uint32_t>(s);
+    return at < frame_count ? at : frame_count - 1u;
+}
+
 /**
  * @brief Per-block musical-time snapshot shared by every transport source.
  *

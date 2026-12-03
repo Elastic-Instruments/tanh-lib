@@ -54,12 +54,16 @@ enum class FreeTake : uint8_t {
 /// What a touch does to a bars take (arm, record).
 enum class BarsTake : uint8_t {
     /// The finger overwrites where it is down and the loop keeps what it holds where it is up:
-    /// several strokes build the loop up.
+    /// several strokes build the loop up. A lifted stretch is handed over as a straight glide
+    /// to the next drawn point.
     Overdub,
     /// Every touch starts the loop over: what it draws from where it came down and, released
     /// before the loop is full, its last position held (gate open) for the rest. Held longer
     /// than the loop, it overwrites itself.
     Replace,
+    /// Like Overdub, but a pause keeps the last drawn value until the next stroke. Nothing is
+    /// drawn between them.
+    Hold,
 };
 
 /// How a take records, beside its length.

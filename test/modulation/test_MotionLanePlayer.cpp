@@ -260,6 +260,40 @@ TEST(MotionLanePlayer, NothingToPlayIsNotPlaying) {
     EXPECT_EQ(p.m_player->take_id(), 0u);
 }
 
+// Smooth 0 plays straight through the points: just before a step the value is still the hold.
+// The spline looks ahead and has already left it.
+TEST(MotionLanePlayer, ExactPlaybackDoesNotRoundIntoTheNextStep) {
+    constexpr size_t n = 8;
+    std::vector<float> x(n, 0.2f);
+    std::vector<float> y(n, 0.2f);
+    for (size_t i = n / 2; i < n; ++i) {
+        x[i] = 0.8f;
+        y[i] = 0.8f;
+    }
+    std::vector<uint8_t> gate(n, 1);
+    MotionLaneSource source;
+    source.m_id = 1;
+    source.m_version = 1;
+    source.m_loop_jump = true;
+    source.m_view = {.m_channels = {x.data(), y.data()},
+                     .m_num_channels = 2,
+                     .m_gate = gate.data(),
+                     .m_num_points = n,
+                     .m_timebase = MotionTimebase::Beats,
+                     .m_length = 1.0};
+    // Index 2.75 is still between two hold points (2 and 3 are 0.2). The spline already sees 0.8.
+    constexpr int k_samples = 8250;  // 2.75/8 beats at 120 bpm
+    const auto sample_at = [&](bool exact) {
+        source.m_exact = exact;
+        Player p;
+        p.run(source, k_samples / static_cast<int>(k_block));
+        (void)p.block(source);
+        return p.m_x[static_cast<size_t>(k_samples)];
+    };
+    EXPECT_NEAR(sample_at(true), 0.2f, 1e-4f);
+    EXPECT_LT(sample_at(false), 0.2f);
+}
+
 TEST(MotionLanePlayer, RendersEveryIntervalWithARampBetween) {
     const Loop loop(4.0, 256);
     Player p;

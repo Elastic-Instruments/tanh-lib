@@ -1018,3 +1018,34 @@ TEST(MotionRecorder, LoadsALaneBeforePrepare) {
     EXPECT_EQ(rec.snapshot().m_state, MotionState::Playing);
     EXPECT_NEAR(rec.out(1)[k_bs - 1], lane.sample(std::fmod(beat, 4.0)).m_values[1], 2e-3f);
 }
+
+// Record on clicks in every mode, from the moment it arms. Off once Record is off.
+TEST(MotionRecorder, RecordOnClicksInEveryMode) {
+    Rig r(256, 120.0);
+    r.play_at(0);
+
+    EXPECT_TRUE(r.m_rec.arm(LoopLength::free()));
+    r.step();
+    EXPECT_EQ(r.m_rec.recording_click().m_phase, RecordingClick::Phase::Recording);
+    EXPECT_GT(r.m_rec.recording_click().m_slope, 0.0);
+
+    EXPECT_TRUE(r.m_rec.disarm());
+    r.step();
+    EXPECT_EQ(r.m_rec.recording_click().m_phase, RecordingClick::Phase::Off);
+
+    EXPECT_TRUE(r.m_rec.record(LoopLength::free()));
+    r.step();
+    EXPECT_EQ(r.m_rec.recording_click().m_phase, RecordingClick::Phase::Recording);
+
+    EXPECT_TRUE(r.m_rec.stop());
+    r.step();
+    EXPECT_EQ(r.m_rec.recording_click().m_phase, RecordingClick::Phase::Off);
+
+    EXPECT_TRUE(r.m_rec.arm(LoopLength::bars(1)));
+    r.step();
+    EXPECT_EQ(r.m_rec.recording_click().m_phase, RecordingClick::Phase::Recording);
+
+    EXPECT_TRUE(r.m_rec.disarm());
+    r.step();
+    EXPECT_EQ(r.m_rec.recording_click().m_phase, RecordingClick::Phase::Off);
+}

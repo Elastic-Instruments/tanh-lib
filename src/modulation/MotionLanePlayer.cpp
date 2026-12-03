@@ -82,6 +82,7 @@ MotionLanePlayer::View MotionLanePlayer::view_of(const MotionLaneSource& source,
             v.m_anchor = 0.0;
         }
         v.m_loop_jump = source.m_loop_jump;
+        v.m_exact = source.m_exact;
     }
     if (!info.m_active) { return v; }
     if (info.m_uses_lane && !v.empty()) {
@@ -217,9 +218,15 @@ void MotionLanePlayer::evaluate(double phase,
             values[c] = 0.5f;
             continue;
         }
-        values[c] = m_view.m_loop_jump
-                        ? catmull_rom_clamped(m_view.m_channels[c], m_view.m_num_points, index)
-                        : catmull_rom_wrap(m_view.m_channels[c], m_view.m_num_points, index);
+        if (m_view.m_exact) {
+            values[c] = m_view.m_loop_jump
+                            ? lerp_clamped(m_view.m_channels[c], m_view.m_num_points, index)
+                            : lerp_wrap(m_view.m_channels[c], m_view.m_num_points, index);
+        } else {
+            values[c] = m_view.m_loop_jump
+                            ? catmull_rom_clamped(m_view.m_channels[c], m_view.m_num_points, index)
+                            : catmull_rom_wrap(m_view.m_channels[c], m_view.m_num_points, index);
+        }
     }
     if (m_view.m_transformed && m_transform != nullptr) {
         m_transform->place(m_transform_settings,

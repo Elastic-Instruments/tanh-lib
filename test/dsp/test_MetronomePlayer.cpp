@@ -5,7 +5,9 @@
 #include <tanh/dsp/transport/InternalTransportClock.h>
 #include <tanh/dsp/transport/TransportInfo.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <random>
 #include <unordered_map>
@@ -329,6 +331,148 @@ TEST(MetronomePlayer, BarBoundaryFiresAccentSubBarFiresClick) {
     ASSERT_FALSE(m.events.empty());
     EXPECT_TRUE(m.events.front().accent);
     EXPECT_EQ(m.events.front().sample_pos, 0u);
+}
+
+// While recording, every beat clicks and every bar is accented, including past the
+// first bar. Turning it off stops the clicks.
+TEST(MetronomePlayer, RecordingKeepsTickingPastTheBar) {
+    InternalTransportClock clk;
+    clk.prepare(k_sample_rate);
+    clk.set_bpm(k_bpm);
+    clk.set_time_signature(4, 4);
+    clk.play();
+
+    TestMetronome m(clk);
+    m.prepare(k_sample_rate, 24000, 2);
+    m.set_run(MetronomePlayerImpl::Run::Recording);
+
+    for (int beat = 0; beat < 8; ++beat) {
+        m.events.clear();
+        StereoBuffer block(24000);
+        run_block(clk, m, block.view);
+        ASSERT_EQ(m.events.size(), 1u) << beat;
+        EXPECT_EQ(m.events[0].accent, beat % 4 == 0) << beat;
+        EXPECT_EQ(m.events[0].sample_pos, 0u);
+    }
+
+    m.events.clear();
+    m.set_run(MetronomePlayerImpl::Run::Off);
+    StereoBuffer silent(24000);
+    run_block(clk, m, silent.view);
+    EXPECT_TRUE(m.events.empty());
+}
+
+TEST(MetronomePlayer, RecordingClicksEveryBeatAndOffDoesNot) {
+    InternalTransportClock clk;
+    clk.prepare(k_sample_rate);
+    clk.set_bpm(k_bpm);
+    clk.set_time_signature(4, 4);
+    clk.play();
+
+    TestMetronome m(clk);
+    m.prepare(k_sample_rate, 24000, 2);
+    m.set_run(MetronomePlayerImpl::Run::Recording);
+
+    StereoBuffer downbeat(24000);
+    run_block(clk, m, downbeat.view);
+    ASSERT_EQ(m.events.size(), 1u);
+    EXPECT_TRUE(m.events[0].accent);
+
+    m.events.clear();
+    StereoBuffer beat(24000);
+    run_block(clk, m, beat.view);
+    ASSERT_EQ(m.events.size(), 1u);
+    EXPECT_FALSE(m.events[0].accent);
+
+    m.events.clear();
+    m.set_run(MetronomePlayerImpl::Run::Off);
+    StereoBuffer silent(96000);
+    run_block(clk, m, silent.view);
+    EXPECT_TRUE(m.events.empty());
+}
+
+// Plays the real clicks, so a gain of 0 can be checked on the buffer itself.
+class GainMetronome : public MetronomePlayerImpl {
+public:
+    explicit GainMetronome(TransportClock& clock) : MetronomePlayerImpl(clock) {}
+
+    void set_gain(float gain) { m_gain = gain; }
+
+private:
+    float m_gain = 1.0f;
+
+    float get_parameter_float(Parameter parameter, uint32_t) override {
+        return parameter == Gain ? m_gain : 1.0f;
+    }
+    bool get_parameter_bool(Parameter, uint32_t) override { return true; }
+    int get_parameter_int(Parameter, uint32_t) override {
+        return static_cast<int>(Division::Beat);
+    }
+};
+
+// Rising zero-crossings over the click itself, not the silence after it.
+float rising_hz(const std::vector<float>& samples) {
+    constexpr size_t k_window = 1440;  // 30 ms at 48 kHz
+    const size_t n = std::min(samples.size(), k_window);
+    int crossings = 0;
+    for (size_t i = 1; i < n; ++i) {
+        if (samples[i - 1] <= 0.0f && samples[i] > 0.0f) { ++crossings; }
+    }
+    return static_cast<float>(crossings) * static_cast<float>(k_sample_rate) / static_cast<float>(n);
+}
+
+TEST(MetronomePlayer, DownbeatIsHigherThanTheOtherBeats) {
+    InternalTransportClock clk;
+    clk.prepare(k_sample_rate);
+    clk.set_bpm(k_bpm);
+    clk.set_time_signature(4, 4);
+    clk.play();
+
+    GainMetronome m(clk);
+    m.prepare(k_sample_rate, 24000, 2);
+    m.set_run(MetronomePlayerImpl::Run::Recording);
+    m.set_gain(0.90f);
+
+    StereoBuffer downbeat(24000);
+    clk.begin_block(24000);
+    m.process(downbeat.view, 0);
+    clk.end_block();
+
+    StereoBuffer other(24000);
+    clk.begin_block(24000);
+    m.process(other.view, 0);
+    clk.end_block();
+
+    EXPECT_GT(rising_hz(downbeat.l), rising_hz(other.l));
+}
+
+TEST(MetronomePlayer, ZeroGainWritesNothing) {
+    InternalTransportClock clk;
+    clk.prepare(k_sample_rate);
+    clk.set_bpm(k_bpm);
+    clk.set_time_signature(4, 4);
+    clk.play();
+
+    GainMetronome m(clk);
+    m.prepare(k_sample_rate, 24000, 2);
+    m.set_run(MetronomePlayerImpl::Run::Recording);
+    m.set_gain(0.0f);
+
+    StereoBuffer silent(24000, 0.25f);
+    clk.begin_block(24000);
+    m.process(silent.view, 0);
+    clk.end_block();
+    for (float sample : silent.l) { EXPECT_FLOAT_EQ(sample, 0.25f); }
+    for (float sample : silent.r) { EXPECT_FLOAT_EQ(sample, 0.25f); }
+
+    m.set_gain(0.90f);
+    StereoBuffer heard(24000, 0.0f);
+    clk.begin_block(24000);
+    m.process(heard.view, 0);
+    clk.end_block();
+    float peak = 0.0f;
+    for (float sample : heard.l) { peak = std::max(peak, std::abs(sample)); }
+    EXPECT_GT(peak, 0.01f);
 }
 
 }  // namespace

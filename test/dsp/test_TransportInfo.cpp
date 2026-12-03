@@ -77,3 +77,14 @@ TEST(TransportInfo, DivisionBoundaryIsHalfOpenAndNegativeSafe) {
     EXPECT_FALSE(division_boundary_in(2.0, 1.0, Division::Beat, 4, 4));  // reversed
     EXPECT_TRUE(division_boundary_in(3.4, 3.6, Division::Bar, 7, 8));    // 7/8 bar = 3.5
 }
+
+// The sample the metronome and the file player share: truncate toward zero, and a
+// beat exactly at the block end belongs to the next block.
+TEST(TransportInfo, SampleAtBeatTruncatesAndIsHalfOpen) {
+    using thl::dsp::transport::sample_at_beat;
+    constexpr double bps = 0.01;
+    EXPECT_EQ(sample_at_beat(1.0, bps, 1.0, 256), 0u);             // already on it
+    EXPECT_EQ(sample_at_beat(1.0, bps, 1.0 + 10.7 * bps, 256), 10u);  // 10.7 → 10
+    EXPECT_EQ(sample_at_beat(1.0, bps, 1.0 + 256.0 * bps, 256), 256u);  // the end
+    EXPECT_EQ(sample_at_beat(1.0, 0.0, 2.0, 256), 0u);              // not moving
+}

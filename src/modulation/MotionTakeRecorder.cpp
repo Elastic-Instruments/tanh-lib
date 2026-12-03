@@ -101,6 +101,7 @@ MotionTakeRecorder::Start MotionTakeRecorder::start(const MotionTakeStart& s)
     m_bars = bars > 0.0;
     m_until_stopped = !m_bars && s.m_options.m_free == FreeTake::UntilStopped;
     m_replace = m_bars && s.m_options.m_bars == BarsTake::Replace;
+    m_hold = m_bars && s.m_options.m_bars == BarsTake::Hold;
     m_stroke_open = false;
     m_stroke_start = 0;
     m_stroke_points = 0;
@@ -123,6 +124,17 @@ MotionTakeRecorder::Start MotionTakeRecorder::start(const MotionTakeStart& s)
     }
 
     m_length = bars * m_bar_beats;
+    // Replace: the pass starts at the finger and is exactly one length. The loop line's
+    // lead would end it early when the touch is not on a downbeat.
+    if (m_replace) {
+        m_line = s.m_beat;
+        m_anchor = wrap_phase(s.m_beat, m_length);
+        m_tick_base = s.m_beat;
+        m_num_points = m_capacity;
+        m_count = 0;
+        m_seam = 0;
+        return Start::Started;
+    }
     m_line = std::floor((s.m_beat / m_length) + k_tick_eps) * m_length;
     m_anchor = wrap_phase(m_line, m_length);
     m_tick_base = m_line;
@@ -204,18 +216,14 @@ MotionTakeRecorder::Event MotionTakeRecorder::step(bool live,
         return event;
     }
 
+    if (m_replace) { return step_replace(live, values, slope); }
+
     const double next = m_tick_base + (static_cast<double>(m_count) * m_tick_step);
     if (m_clock >= next - k_tick_eps) {
         if (live) {
-            if (m_replace && !m_stroke_open) {  // a new stroke: the loop starts over here
-                m_stroke_open = true;
-                m_stroke_start = m_count;
-                m_stroke_points = 0;
-            }
             write(m_count, values, 1);
             m_touched = true;
             m_seam = (m_count + 1) % m_capacity;
-            if (m_stroke_open) { m_stroke_points = std::min(m_stroke_points + 1, m_capacity); }
         } else if (!m_full) {
             write(m_count, m_last, 0);
         }
@@ -225,17 +233,62 @@ MotionTakeRecorder::Event MotionTakeRecorder::step(bool live,
             m_full = true;
         }
     }
-    if (m_last_live && !live) {
-        if (!m_replace) {
-            event = complete_loop(Event::Revision);
-        } else if (m_stroke_open) {  // a touch too short for a point changes nothing
-            hold_rest();
-            event = complete_loop(Event::Revision);
-        }
-    }
+    if (m_last_live && !live) { event = complete_loop(Event::Revision); }
     m_last_live = live;
     m_clock += slope;
     return event;
+}
+
+// One length from the finger. A release holds the last value until the length is full, then
+// the take finishes. A new press throws away what this pass has written and starts it again.
+MotionTakeRecorder::Event MotionTakeRecorder::step_replace(bool live,
+                                                          const MotionValues& values,
+                                                          double slope) TANH_NONBLOCKING_FUNCTION {
+    if (!m_touched) {
+        if (!live) {
+            m_last_live = false;
+            m_clock += slope;
+            return Event::None;
+        }
+        m_tick_base = m_clock;
+        m_line = m_clock;
+        m_anchor = wrap_phase(m_clock, m_length);
+        m_count = 0;
+        m_stroke_open = true;
+        m_stroke_start = 0;
+        m_stroke_points = 0;
+    } else if (live && !m_stroke_open) {
+        m_tick_base = m_clock;
+        m_line = m_clock;
+        m_anchor = wrap_phase(m_clock, m_length);
+        m_count = 0;
+        m_stroke_open = true;
+        m_stroke_start = 0;
+        m_stroke_points = 0;
+        m_full = false;
+    }
+
+    const double next = m_tick_base + (static_cast<double>(m_count) * m_tick_step);
+    if (m_count < m_capacity && m_clock >= next - k_tick_eps) {
+        write(m_count, live ? values : m_last, 1);
+        if (live) {
+            m_touched = true;
+            m_stroke_points = std::min(m_stroke_points + 1, m_capacity);
+        }
+        ++m_count;
+        if (m_count >= m_capacity) {
+            m_stroke_open = false;
+            m_full = true;
+            m_seam = 0;
+            m_last_live = live;
+            m_clock += slope;
+            return complete_loop(Event::Finished);
+        }
+    }
+    if (m_last_live && !live) { m_stroke_open = false; }
+    m_last_live = live;
+    m_clock += slope;
+    return Event::None;
 }
 
 // Replace: the stroke that just ended is the loop. Every point it did not draw holds its last
@@ -272,7 +325,17 @@ void MotionTakeRecorder::align_replace_to_stroke() TANH_NONBLOCKING_FUNCTION {
 }
 
 // A BarsN take as a whole loop: the rest of a first pass is lifted at the last position.
+void MotionTakeRecorder::hold_until_next_stroke() TANH_NONBLOCKING_FUNCTION {
+    if (!m_hold || m_capacity == 0) { return; }
+    for (size_t k = 0; k < m_capacity; ++k) {
+        const size_t i = (m_count + k) % m_capacity;
+        if (m_gate[i] != 0) { break; }
+        write(i, m_last, 0);
+    }
+}
+
 MotionTakeRecorder::Event MotionTakeRecorder::complete_loop(Event event) TANH_NONBLOCKING_FUNCTION {
+    hold_until_next_stroke();
     if (!m_full) {
         for (size_t i = m_count; i < m_capacity; ++i) { write(i, m_last, 0); }
         m_full = true;
@@ -289,6 +352,7 @@ void MotionTakeRecorder::fill_gaps() TANH_NONBLOCKING_FUNCTION {
     const size_t n = m_capacity;
     for (size_t c = 0; c < m_num_channels; ++c) { std::copy_n(channel(c), n, out_channel(c)); }
     std::copy_n(m_gate.begin(), n, m_out_gate.begin());
+    if (m_hold) { return; }  // the pause already holds the last value, gate closed
     size_t first = 0;
     while (first < n && m_gate[first] == 0) { ++first; }
     if (first == n) { return; }  // nothing drawn
@@ -369,7 +433,17 @@ MotionTakeRecorder::Event MotionTakeRecorder::end() TANH_NONBLOCKING_FUNCTION {
         return Event::Cancelled;
     }
     if (!m_bars) { return finish_free(); }
-    if (m_stroke_open) { hold_rest(); }  // Replace, the finger still down: the stroke ends here
+    if (m_replace && m_count < m_capacity) {
+        // Stopped mid-pass: the rest of the length holds the last value.
+        for (size_t i = m_count; i < m_capacity; ++i) { write(i, m_last, 1); }
+        m_count = m_capacity;
+        m_full = true;
+        m_stroke_open = false;
+        m_seam = 0;
+        m_stroke_start = 0;
+    } else if (m_stroke_open) {
+        hold_rest();
+    }
     return complete_loop(Event::Finished);
 }
 

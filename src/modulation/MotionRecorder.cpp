@@ -60,6 +60,7 @@ void MotionRecorder::prepare(double sample_rate,
     m_output.prepare(m_sample_rate, m_config.m_glide_ms, samples_per_block, m_num_channels);
     m_clock.reset();
     m_num_samples = 0;
+    m_click = {};
 }
 
 size_t MotionRecorder::take_buffer_bytes() const {
@@ -242,9 +243,11 @@ void MotionRecorder::on_take(TakeEvent event) TANH_NONBLOCKING_FUNCTION {
             m_play_enabled = true;
             return;
         case TakeEvent::Finished:
-            m_armed = false;
+            // A loop pass ends the take and plays it. Record stays armed, so the next press
+            // starts a new pass over a blank take.
             m_force_start = false;
             m_play_enabled = true;
+            if (m_arm_options.m_bars != BarsTake::Replace) { m_armed = false; }
             submit_finished();
             return;
         case TakeEvent::Dropped:
@@ -258,6 +261,14 @@ void MotionRecorder::on_take(TakeEvent event) TANH_NONBLOCKING_FUNCTION {
             }
             return;
     }
+}
+
+ClockBeat MotionRecorder::clock_beat(const TransportInfo& transport) const {
+    const auto clock = m_clock.peek(
+        transport,
+        m_sample_rate,
+        m_stopped_mode.load(std::memory_order_relaxed) == StoppedTransport::Hold);
+    return {.m_beat = clock.m_beat, .m_slope = clock.m_rec_slope};
 }
 
 void MotionRecorder::process(const TransportInfo& t,
@@ -323,6 +334,8 @@ void MotionRecorder::process(const TransportInfo& t,
     for (uint32_t i = 0; i < n; ++i) {
         const bool has_in = i < in_n;
         const bool live = has_in && in.m_active[i] != 0;
+        const bool press = live && !m_touch_down;
+        m_touch_down = live;
         MotionValues touch = m_output.last();
         if (has_in) {
             for (size_t c = 0; c < channels; ++c) { touch[c] = in_channels[c][i]; }
@@ -335,7 +348,11 @@ void MotionRecorder::process(const TransportInfo& t,
 
         // Recording: a take hands its loop over; it plays from the next block. It records what
         // plays at the finger through the transform, so the take plays where the finger drew.
-        if (m_takes.active() || (m_armed && !m_finish_pending && (live || m_force_start))) {
+        // Loop: a pass starts on the press, not while the finger is still down after it ended.
+        const bool loop_take = m_arm_options.m_bars == BarsTake::Replace;
+        const bool starting = !m_takes.active() && m_armed && !m_finish_pending &&
+                              (loop_take ? (press || m_force_start) : (live || m_force_start));
+        if (m_takes.active() || starting) {
             MotionValues recorded = touch;
             if (has_in && m_transform != nullptr &&
                 !m_transform->unplace(transform_settings,
@@ -367,6 +384,16 @@ void MotionRecorder::process(const TransportInfo& t,
     }
     m_player.end(n);
     m_clock.end(clock, n);
+
+    // Record on: a steady beat click from the moment it arms until it is off,
+    // in every mode. No count-in, and a bar take clicks too.
+    RecordingClick click;
+    click.m_beat = clock.m_beat;
+    click.m_slope = clock.m_rec_slope;
+    click.m_sig_num = m_sig_num;
+    click.m_sig_denom = m_sig_denom;
+    if (m_armed) { click.m_phase = RecordingClick::Phase::Recording; }
+    m_click = click;
 }
 
 }  // namespace thl::inline THL_ABI_NAMESPACE::modulation

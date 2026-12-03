@@ -280,66 +280,91 @@ TEST(MotionTakeRecorder, LoopLengthsCompareByValue) {
     EXPECT_DOUBLE_EQ(thl::modulation::loop_length_bars(LoopLength::bars(3, 4)), 0.75);
 }
 
-// --- BarsN, BarsTake::Replace: every touch starts the loop over ------------------------------
+// BarsTake::Hold: the pause between two strokes keeps the end of the first. No glide toward the
+// second, and the rest of the loop keeps the end of the second.
+TEST(MotionTakeRecorder, HoldKeepsAPauseAtTheLastDrawnValue) {
+    constexpr TakeOptions k_hold{.m_bars = BarsTake::Hold};
+    Rec r;
+    ASSERT_EQ(r.start(LoopLength::bars(1), 0.0, 0.2f, 0.2f, {}, k_hold),
+              MotionTakeRecorder::Start::Started);
+    (void)r.run(k_beat / 2, true, 0.2f, 0.7f);   // points 0..49
+    (void)r.run(k_beat / 2, false);              // points 50..99 hold 0.2
+    (void)r.run(k_beat / 2, true, 0.8f, 0.3f);   // points 100..149
+    EXPECT_EQ(r.run(1, false), Event::Revision);
+    const MotionLoopView take = r.m_rec->take();
+    ASSERT_EQ(take.m_num_points, 400u);
+    EXPECT_FLOAT_EQ(take.m_channels[0][10], 0.2f);
+    EXPECT_EQ(take.m_gate[10], 1);
+    EXPECT_FLOAT_EQ(take.m_channels[0][75], 0.2f);  // the pause, not a glide toward 0.8
+    EXPECT_EQ(take.m_gate[75], 0);
+    EXPECT_FLOAT_EQ(take.m_channels[0][120], 0.8f);
+    EXPECT_EQ(take.m_gate[120], 1);
+    EXPECT_FLOAT_EQ(take.m_channels[0][250], 0.8f);  // after the second stroke, still that value
+    EXPECT_EQ(take.m_gate[250], 0);
+    EXPECT_NE(take.m_channels[0][75], take.m_channels[0][120]);
+}
+
+// --- BarsN, BarsTake::Replace: one pass from the finger, then the take is finished -----------
 
 namespace {
 constexpr TakeOptions k_replace{.m_bars = BarsTake::Replace};
 constexpr TakeOptions k_until_stopped{.m_free = FreeTake::UntilStopped};
 }  // namespace
 
-// Released before the loop is full, the rest holds where the finger left, down; the step back
-// to the stroke's first point is the seam.
+// Released before the length is full, the rest holds where the finger left. The pass then
+// ends on its own: one bar from the finger, index 0 is that finger.
 TEST(MotionTakeRecorder, ReplaceTakeHoldsTheLastPositionForTheRest) {
     Rec r;
     ASSERT_EQ(r.start(LoopLength::bars(1), 1.0, 0.5f, 0.5f, {}, k_replace),
               MotionTakeRecorder::Start::Started);
-    (void)r.run(k_beat / 2, true, 0.2f, 0.7f);                    // beats 1 to 1.5 at 0.2
-    EXPECT_EQ(r.run(k_beat / 2, true, 0.6f, 0.7f), Event::None);  // 1.5 to 2 at 0.6
-    EXPECT_EQ(r.run(1, false), Event::Revision);
+    (void)r.run(k_beat / 2, true, 0.2f, 0.7f);                    // half a beat at 0.2
+    EXPECT_EQ(r.run(k_beat / 2, true, 0.6f, 0.7f), Event::None);  // half a beat at 0.6
+    EXPECT_EQ(r.run(1, false), Event::None);                     // the release does not end it
+    EXPECT_TRUE(r.m_rec->active());
+    EXPECT_EQ(r.run((3 * k_beat) - 1, false), Event::Finished);  // the rest of the bar
     const MotionLoopView take = r.m_rec->take();
     ASSERT_EQ(take.m_num_points, 400u);
     for (size_t i = 0; i < 400; ++i) { ASSERT_EQ(take.m_gate[i], 1) << i; }
-    EXPECT_EQ(take.m_channels[0][20], 0.2f);  // the stroke, now at index 0: points 0 to 99
+    EXPECT_EQ(take.m_channels[0][20], 0.2f);  // the stroke: points 0 to 99
     EXPECT_EQ(take.m_channels[0][80], 0.6f);
     EXPECT_EQ(take.m_channels[0][100], 0.6f);  // held for the rest of the loop
     EXPECT_EQ(take.m_channels[0][399], 0.6f);
     EXPECT_EQ(take.m_channels[1][350], 0.7f);
     EXPECT_EQ(take.m_seam, 0u);
-    EXPECT_DOUBLE_EQ(take.m_anchor, 1.0);  // phase 0 is the finger (beat 1)
-    EXPECT_TRUE(r.m_rec->active());        // until end()
+    EXPECT_NEAR(take.m_anchor, 1.0, 1e-9);  // phase 0 is the finger (beat 1)
+    EXPECT_FALSE(r.m_rec->active());
 }
 
+// A second press throws away the pass so far. Nothing of the first stroke remains.
 TEST(MotionTakeRecorder, ReplaceTakeStartsOverWithEveryTouch) {
     Rec r;
     ASSERT_EQ(r.start(LoopLength::bars(1), 1.0, 0.5f, 0.5f, {}, k_replace),
               MotionTakeRecorder::Start::Started);
-    (void)r.run(k_beat, true, 0.3f, 0.3f);  // beat 1 to 2
-    EXPECT_EQ(r.run(1, false), Event::Revision);
-    EXPECT_EQ(r.run((2 * k_beat) - 1, false), Event::None);  // lifted to the loop line: no change
-    (void)r.run(k_beat / 2, true, 0.8f, 0.8f);               // beat 4 to 4.5: points 0 to 49
-    EXPECT_EQ(r.run(1, false), Event::Revision);
+    (void)r.run(k_beat, true, 0.3f, 0.3f);
+    EXPECT_EQ(r.run(k_beat, false), Event::None);
+    (void)r.run((3 * k_beat) - 1, true, 0.8f, 0.8f);  // the new pass, from this press
+    EXPECT_EQ(r.run(k_beat, true, 0.8f, 0.8f), Event::Finished);
     const MotionLoopView take = r.m_rec->take();
     for (size_t i = 0; i < 400; ++i) {
-        ASSERT_EQ(take.m_channels[0][i], 0.8f) << i;  // nothing of the first stroke is left
+        ASSERT_EQ(take.m_channels[0][i], 0.8f) << i;
         ASSERT_EQ(take.m_gate[i], 1) << i;
     }
     EXPECT_EQ(take.m_seam, 0u);
-    EXPECT_EQ(r.m_rec->end(), Event::Finished);
-    EXPECT_EQ(r.m_rec->take().m_channels[0][150], 0.8f);
+    EXPECT_FALSE(r.m_rec->active());
 }
 
-TEST(MotionTakeRecorder, ReplaceTakeHeldLongerThanTheLoopOverwritesItself) {
+// The finger staying down does not open a second pass. The take ends when the length is full.
+TEST(MotionTakeRecorder, ReplaceTakeEndsWhenThePassIsFull) {
     Rec r;
     ASSERT_EQ(r.start(LoopLength::bars(1), 0.0, 0.5f, 0.5f, {}, k_replace),
               MotionTakeRecorder::Start::Started);
-    (void)r.run(4 * k_beat, true, 0.3f, 0.3f);  // a whole loop
-    (void)r.run(k_beat, true, 0.7f, 0.7f);      // and its first beat again
-    EXPECT_EQ(r.run(1, false), Event::Revision);
+    EXPECT_EQ(r.run(4 * k_beat, true, 0.3f, 0.3f), Event::Finished);
+    EXPECT_FALSE(r.m_rec->active());
+    EXPECT_EQ(r.run(k_beat, true, 0.7f, 0.7f), Event::None);  // the take is already over
     const MotionLoopView take = r.m_rec->take();
-    EXPECT_EQ(take.m_channels[0][50], 0.7f);   // the second pass
-    EXPECT_EQ(take.m_channels[0][150], 0.3f);  // the first, not held over
+    EXPECT_EQ(take.m_channels[0][50], 0.3f);
     EXPECT_EQ(take.m_channels[0][399], 0.3f);
-    EXPECT_EQ(take.m_seam, 100u);  // where the newest point meets the oldest
+    EXPECT_EQ(take.m_seam, 0u);
 }
 
 TEST(MotionTakeRecorder, ReplaceTakeEndsWithTheFingerDown) {
@@ -355,7 +380,7 @@ TEST(MotionTakeRecorder, ReplaceTakeEndsWithTheFingerDown) {
         ASSERT_EQ(take.m_gate[i], 1) << i;
     }
     EXPECT_EQ(take.m_seam, 0u);
-    EXPECT_DOUBLE_EQ(take.m_anchor, 1.0);
+    EXPECT_NEAR(take.m_anchor, 1.0, 1e-9);  // phase 0 is the finger, one beat after the start
 }
 
 TEST(MotionTakeRecorder, ReplaceTakeNeverTouchedIsCancelled) {

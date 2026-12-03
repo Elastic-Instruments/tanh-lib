@@ -38,18 +38,44 @@ struct MotionCommand {
 
 /// TakeOptions in a command's m_arg (Arm, Record).
 [[nodiscard]] constexpr uint8_t pack_take_options(TakeOptions options) {
-    return static_cast<uint8_t>((options.m_free == FreeTake::UntilStopped ? 1U : 0U) |
-                                (options.m_bars == BarsTake::Replace ? 2U : 0U));
+    uint8_t bars = 0;
+    if (options.m_bars == BarsTake::Replace) {
+        bars = 2U;
+    } else if (options.m_bars == BarsTake::Hold) {
+        bars = 4U;
+    }
+    return static_cast<uint8_t>((options.m_free == FreeTake::UntilStopped ? 1U : 0U) | bars);
 }
 [[nodiscard]] constexpr TakeOptions unpack_take_options(uint8_t arg) {
-    return {.m_free = (arg & 1U) != 0 ? FreeTake::UntilStopped : FreeTake::Gesture,
-            .m_bars = (arg & 2U) != 0 ? BarsTake::Replace : BarsTake::Overdub};
+    BarsTake bars = BarsTake::Overdub;
+    if ((arg & 2U) != 0) {
+        bars = BarsTake::Replace;
+    } else if ((arg & 4U) != 0) {
+        bars = BarsTake::Hold;
+    }
+    return {.m_free = (arg & 1U) != 0 ? FreeTake::UntilStopped : FreeTake::Gesture, .m_bars = bars};
 }
 
 }  // namespace detail
 
 /// Capacity of a recorder's UI to audio command queue.
 inline constexpr size_t k_motion_command_capacity = 32;
+
+/// The beat a block will run on: MotionClock's, shared by the click and a player.
+struct ClockBeat {
+    double m_beat = 0.0;   ///< beat at the block's first sample
+    double m_slope = 0.0;  ///< recording beats per sample
+};
+
+/// What the last block asked a metronome to play for this recorder.
+struct RecordingClick {
+    enum class Phase : uint8_t { Off, Recording };
+    double m_beat = 0.0;   ///< beat at the block's first sample (the take's clock)
+    double m_slope = 0.0;  ///< recording beats per sample
+    int m_sig_num = 4;
+    int m_sig_denom = 4;
+    Phase m_phase = Phase::Off;
+};
 
 /// Beats-lane playback while the transport is stopped.
 enum class StoppedTransport : uint8_t {
@@ -73,8 +99,9 @@ enum class StoppedTransport : uint8_t {
  * - bars(n, division): a looper over n / division bars that records until disarm() or stop().
  *   It starts as what plays; the finger overwrites where it is down and the loop plays on where
  *   it is up. Every release hands the loop over as it is now, so it plays smoothed and
- *   transformed between touches; the whole take is one undo step. With BarsTake::Replace every
- *   touch starts the loop over: what it draws, then its last position held for the rest.
+ *   transformed between touches; the whole take is one undo step. With BarsTake::Replace one
+ *   touch records one pass of the length and the take ends; Record stays armed and the next
+ *   touch replaces the whole take.
  *
  * A take hands its loop over (detail::MotionLaneStore) and it plays from the next block;
  * service() publishes it as a MotionLane through RCU on the message thread. Until then, and
@@ -185,6 +212,15 @@ public:
 
     /// State at the end of the last block (audio thread; the owner publishes it to the UI).
     [[nodiscard]] MotionSnapshot snapshot() const TANH_NONBLOCKING_FUNCTION;
+    /// Audio thread, after process(). Recording while Record is on, in every mode,
+    /// Off once it is off. The beat is the one the take heard.
+    [[nodiscard]] const RecordingClick& recording_click() const TANH_NONBLOCKING_FUNCTION {
+        return m_click;
+    }
+    /// Audio thread, before process(): the beat process() will run on (peek, it does not
+    /// advance the clock). The standalone player and the click share it.
+    [[nodiscard]] ClockBeat clock_beat(const dsp::transport::TransportInfo& transport) const
+        TANH_NONBLOCKING_FUNCTION;
     /// Playback phase at the end of the last block, in seconds or beats into the loop.
     [[nodiscard]] double playback_phase() const TANH_NONBLOCKING_FUNCTION {
         return m_player.phase();
@@ -299,6 +335,7 @@ private:
     std::atomic<uint32_t> m_transform_version{0};
     std::atomic<StoppedTransport> m_stopped_mode{StoppedTransport::FreeRun};
     double m_sample_rate = 48000.0;
+    RecordingClick m_click;
     uint32_t m_num_samples = 0;
     uint32_t m_num_channels = 1;             // set at construction
     std::atomic<uint32_t> m_take_serial{0};  // written by the audio thread, read by clear()
@@ -313,6 +350,7 @@ private:
     LoopLength m_playback_length = LoopLength::free();
     bool m_armed = false;
     bool m_force_start = false;
+    bool m_touch_down = false;  // the previous sample's finger, for the loop's press edge
     bool m_play_enabled = true;
     bool m_reverse = false;
     bool m_finish_pending = false;  // a finished take waits for a free hand-over slot

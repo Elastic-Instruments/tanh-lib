@@ -98,6 +98,29 @@ TEST(MotionLaneProcessing, SmoothingKeepsTheDrawnExtent) {
     EXPECT_NEAR(*y_max, 0.8f, 0.02f);
 }
 
+// A step in the recording stays a step at Smooth 0. Raising Smooth pulls the samples on either
+// side of it toward each other. Far from the step the hold is unchanged.
+TEST(MotionLaneProcessing, AStepStaysPutUntilSmoothingIsUp) {
+    MotionLane lane;
+    lane.m_channels.resize(1);
+    lane.m_timebase = MotionTimebase::Beats;
+    lane.m_length = 4.0;
+    lane.m_rate = 100.0;
+    constexpr size_t n = 400;
+    for (size_t i = 0; i < n; ++i) {
+        lane.m_channels[0].push_back(i < n / 2 ? 0.2f : 0.8f);
+        lane.m_gate.push_back(1);
+    }
+    const auto hard = make_played_curve(lane, 0.0f, LoopEnd::Jump);
+    EXPECT_FLOAT_EQ(hard.m_channels[0][20], 0.2f);
+    EXPECT_FLOAT_EQ(hard.m_channels[0][180], 0.2f);
+    EXPECT_FLOAT_EQ(hard.m_channels[0][220], 0.8f);
+    const auto soft = make_played_curve(lane, 1.0f, LoopEnd::Jump);
+    EXPECT_GT(soft.m_channels[0][180], 0.2f);
+    EXPECT_LT(soft.m_channels[0][220], 0.8f);
+    EXPECT_NEAR(soft.m_channels[0][20], 0.2f, 0.02f);
+}
+
 TEST(MotionLaneProcessing, TooShortLanesPlayRaw) {
     const MotionLane lane = ramp_lane(3);
     const auto curve = make_played_curve(lane, 1.0f, LoopEnd::Smooth);

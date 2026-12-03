@@ -64,10 +64,11 @@ struct MotionTakeStart {
  *   over (take()) glides through those lifted stretches instead, from where the finger lifted
  *   to where the recording goes on (around the loop line), gate open, so the loop never stands
  *   still; the take itself keeps them lifted, so a later stroke splits a stretch cleanly.
- *   BarsTake::Replace starts the loop over with every touch instead: the stroke from the point
- *   where the finger came down and, released before the loop is full, its last position held
- *   (gate 1) over every other point. The published loop is rotated so index 0 is that first
- *   touch (phase 0 = finger); the wrap back onto it is the seam.
+ *   BarsTake::Hold hands the stretch over as that last value, gate closed: the pause stands
+ *   still until the next stroke.
+ *   BarsTake::Replace is one pass, measured from the finger: it records until that length is
+ *   full, holding the last value after the release, then finishes. A later touch starts the
+ *   pass over and nothing drawn before it remains. Index 0 is the finger (phase 0).
  *
  * A take never touched is Cancelled. take() is valid from a Revision or Finished until the
  * next start(). Real-time safe after prepare().
@@ -112,6 +113,9 @@ public:
 
 private:
     [[nodiscard]] Event finish_free() TANH_NONBLOCKING_FUNCTION;
+    [[nodiscard]] Event step_replace(bool live,
+                                     const MotionValues& values,
+                                     double beats_per_sample) TANH_NONBLOCKING_FUNCTION;
     [[nodiscard]] Event complete_loop(Event event) TANH_NONBLOCKING_FUNCTION;
     void write(size_t index, const MotionValues& values, uint8_t gate) TANH_NONBLOCKING_FUNCTION;
     [[nodiscard]] float* channel(size_t c) { return m_values.data() + (c * m_config.m_max_points); }
@@ -120,6 +124,8 @@ private:
     }
     void seed(const MotionLoopView& seed) TANH_NONBLOCKING_FUNCTION;
     void fill_gaps() TANH_NONBLOCKING_FUNCTION;
+    // Hold: from the write head, keep the last value until the next drawn point.
+    void hold_until_next_stroke() TANH_NONBLOCKING_FUNCTION;
     void hold_rest() TANH_NONBLOCKING_FUNCTION;
     void align_replace_to_stroke() TANH_NONBLOCKING_FUNCTION;
 
@@ -154,7 +160,8 @@ private:
     bool m_full = false;  // BarsN: every point holds motion
     bool m_last_live = false;
     bool m_until_stopped = false;  // Free: the release does not end it
-    bool m_replace = false;        // BarsN: every touch starts the loop over
+    bool m_replace = false;        // BarsN: one pass from the finger, then the take ends
+    bool m_hold = false;           // BarsN: a pause keeps the last value (no glide)
     bool m_stroke_open = false;    // Replace: the finger is down and has written a point
 };
 

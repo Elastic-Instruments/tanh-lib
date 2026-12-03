@@ -34,6 +34,8 @@ struct MotionLaneSource {
     bool m_smoothed = false;
     /// LoopEnd::Jump: playback does not interpolate across the seam.
     bool m_loop_jump = false;
+    /// Smoothing is 0: play the points in straight lines. A step is not splined toward the next.
+    bool m_exact = false;
     [[nodiscard]] bool empty() const { return m_view.empty(); }
 };
 

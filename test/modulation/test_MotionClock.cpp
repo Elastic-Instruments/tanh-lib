@@ -32,7 +32,10 @@ TEST(MotionClock, FollowsThePlayingTransportAndFreeRunsWhenStopped) {
     // A timeline reset restarts from the transport's beat.
     t.m_flags = TransportInfo::k_timeline_reset;
     t.m_beat_position = 2.0;
+    const auto peeked = clock.peek(t, 48000.0, false);
     c = clock.begin(t, 48000.0, false);
+    EXPECT_DOUBLE_EQ(peeked.m_beat, c.m_beat);
+    EXPECT_DOUBLE_EQ(peeked.m_rec_slope, c.m_rec_slope);
     EXPECT_DOUBLE_EQ(c.m_beat, 2.0);
     EXPECT_TRUE(c.m_timeline_reset);
 }

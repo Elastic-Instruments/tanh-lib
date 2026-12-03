@@ -20,9 +20,14 @@ namespace thl::inline THL_ABI_NAMESPACE::dsp::metronome {
  * in the audio processing chain without silencing upstream signal.
  * Uses a voice pool with ADSR-shaped decaying sines for click sounds.
  *
- * Two sounds:
- *   Accent — bar downbeat:  800 Hz, 20 ms exponential decay
- *   Click  — beat/division: 1200 Hz, 12 ms exponential decay
+ * Two sounds, classic metronome: the downbeat is the higher pitch.
+ *   Accent — bar downbeat:  1200 Hz, 20 ms exponential decay
+ *   Click  — the other beats: 800 Hz, 12 ms exponential decay
+ *
+ * A gain of 0 writes nothing. set_run() picks who is clicked:
+ *   FollowClock — while Enabled and the clock plays (the default)
+ *   Recording   — a beat click, accented on the bar, for as long as it stays on
+ *   Off         — no new clicks
  *
  * Override trigger_accent(), trigger_click(), and tick_voices() to replace the
  * built-in sine clicks with custom sounds (e.g. sample playback).
@@ -45,7 +50,23 @@ public:
                  const size_t& samples_per_block,
                  const size_t& num_channels) override;
 
+    /// Who is clicked. FollowClock is the default and leaves process() as it was.
+    enum class Run : uint8_t { FollowClock, Recording, Off };
+
+    /// Audio thread, before process() or process_at().
+    void set_run(Run run) noexcept TANH_NONBLOCKING_FUNCTION;
+
     void process(thl::core::BufferView buffer, uint32_t modulation_offset = 0) override;
+
+    /// The same clicks on an explicit beat (the one a take heard), so a recording
+    /// click follows that beat when the clock is stopped. @p beats_per_sample
+    /// is the recording slope. A gain of 0 adds nothing.
+    void process_at(thl::core::BufferView buffer,
+                    double beat,
+                    double beats_per_sample,
+                    int sig_num,
+                    int sig_denom,
+                    uint32_t modulation_offset = 0) TANH_NONBLOCKING_FUNCTION;
 
 protected:
     // ── Parameters ───────────────────────────────────────────────────────────
@@ -93,9 +114,9 @@ protected:
     std::array<Voice, k_num_voices> m_voices;
 
     static constexpr float k_attack_ms = 1.5f;
-    static constexpr float k_accent_freq = 800.0f;
+    static constexpr float k_accent_freq = 1200.0f;
     static constexpr float k_accent_decay_ms = 20.0f;
-    static constexpr float k_click_freq = 1200.0f;
+    static constexpr float k_click_freq = 800.0f;
     static constexpr float k_click_decay_ms = 12.0f;
 
     /// Accent gain relative to master. Bar downbeat is louder than subdivision.
@@ -111,8 +132,17 @@ private:
     virtual bool get_parameter_bool(Parameter parameter, uint32_t modulation_offset = 0) = 0;
     virtual int get_parameter_int(Parameter parameter, uint32_t modulation_offset = 0) = 0;
 
+    void render(thl::core::BufferView buffer,
+                double beat_start,
+                double beats_per_sample,
+                int sig_num,
+                int sig_denom,
+                bool clock_playing,
+                uint32_t modulation_offset) TANH_NONBLOCKING_FUNCTION;
+
     transport::TransportClock& m_clock;
     double m_sample_rate = 48000.0;
+    Run m_run = Run::FollowClock;
 };
 
 // Template specializations for get_parameter

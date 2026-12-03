@@ -40,27 +40,17 @@ public:
                                          double sample_rate,
                                          bool hold) TANH_NONBLOCKING_FUNCTION {
         using dsp::transport::TransportInfo;
-        MotionBlockClock c;
-        c.m_bpm = transport.m_bpm > 0.0 ? transport.m_bpm : 120.0;
-        const double nominal = c.m_bpm / (60.0 * sample_rate);
-        c.m_playing = transport.is_playing();
-        c.m_timeline_reset = transport.has(TransportInfo::k_timeline_reset);
-        c.m_jumped =
-            transport.has(TransportInfo::k_jumped) || transport.has(TransportInfo::k_started);
-        if (c.m_timeline_reset) { m_have_end = false; }
-        c.m_beat = transport.m_beat_position;
-        c.m_slope = nominal;
-        if (c.m_playing) {
-            if (transport.m_beats_per_sample > 0.0) { c.m_slope = transport.m_beats_per_sample; }
-        } else {
-            if (m_have_end) { c.m_beat = m_end; }
-            c.m_slope = hold ? 0.0 : nominal;
-        }
-        c.m_rec_slope = c.m_playing && transport.m_beats_per_sample > 0.0
-                            ? transport.m_beats_per_sample
-                            : nominal;
+        if (transport.has(TransportInfo::k_timeline_reset)) { m_have_end = false; }
+        auto c = make(transport, sample_rate, hold, m_have_end);
         m_have_end = true;
         return c;
+    }
+
+    /// begin() without advancing: the beat a player can share with this block's process().
+    [[nodiscard]] MotionBlockClock peek(const dsp::transport::TransportInfo& transport,
+                                        double sample_rate,
+                                        bool hold) const TANH_NONBLOCKING_FUNCTION {
+        return make(transport, sample_rate, hold, m_have_end);
     }
 
     /// Ends the block of @p num_samples that @p clock started.
@@ -69,6 +59,34 @@ public:
     }
 
 private:
+    [[nodiscard]] MotionBlockClock make(const dsp::transport::TransportInfo& transport,
+                                        double sample_rate,
+                                        bool hold,
+                                        bool have_end) const TANH_NONBLOCKING_FUNCTION {
+        using dsp::transport::TransportInfo;
+        MotionBlockClock c;
+        c.m_bpm = transport.m_bpm > 0.0 ? transport.m_bpm : 120.0;
+        const double nominal = c.m_bpm / (60.0 * sample_rate);
+        c.m_playing = transport.is_playing();
+        c.m_timeline_reset = transport.has(TransportInfo::k_timeline_reset);
+        c.m_jumped =
+            transport.has(TransportInfo::k_jumped) || transport.has(TransportInfo::k_started);
+        // A reset starts from the transport's beat; peek() does not clear m_have_end itself.
+        const bool running = have_end && !c.m_timeline_reset;
+        c.m_beat = transport.m_beat_position;
+        c.m_slope = nominal;
+        if (c.m_playing) {
+            if (transport.m_beats_per_sample > 0.0) { c.m_slope = transport.m_beats_per_sample; }
+        } else {
+            if (running) { c.m_beat = m_end; }
+            c.m_slope = hold ? 0.0 : nominal;
+        }
+        c.m_rec_slope = c.m_playing && transport.m_beats_per_sample > 0.0
+                            ? transport.m_beats_per_sample
+                            : nominal;
+        return c;
+    }
+
     bool m_have_end = false;
     double m_end = 0.0;  // beat at the end of the previous block
 };

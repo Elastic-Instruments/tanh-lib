@@ -85,6 +85,7 @@ private:
         bool m_transformed = false;
         bool m_open_gate = false;
         bool m_loop_jump = false;
+        bool m_exact = false;  // smoothing 0: linear, no spline across a step
         [[nodiscard]] bool empty() const { return m_num_points == 0 || !(m_length > 0.0); }
     };
 
