@@ -335,6 +335,28 @@ TEST(MotionTakeRecorder, ReplaceTakeHoldsTheLastPositionForTheRest) {
     EXPECT_FALSE(r.m_rec->active());
 }
 
+// A slider is one channel. Released early, the last value is held for the rest of the bar.
+TEST(MotionTakeRecorder, ReplaceTakeHoldsTheLastValueOnOneChannel) {
+    Rec r;
+    r.m_rec->prepare({}, 1);
+    ASSERT_EQ(r.start(LoopLength::bars(1), 1.0, 0.2f, 0.0f, {}, k_replace),
+              MotionTakeRecorder::Start::Started);
+    (void)r.run(k_beat / 2, true, 0.2f, 0.0f);
+    EXPECT_EQ(r.run(k_beat / 2, true, 0.6f, 0.0f), Event::None);
+    EXPECT_EQ(r.run(1, false), Event::None);
+    EXPECT_TRUE(r.m_rec->active());
+    EXPECT_EQ(r.run((3 * k_beat) - 1, false), Event::Finished);
+    const MotionLoopView take = r.m_rec->take();
+    EXPECT_EQ(take.m_num_channels, 1u);
+    ASSERT_EQ(take.m_num_points, 400u);
+    for (size_t i = 0; i < 400; ++i) { ASSERT_EQ(take.m_gate[i], 1) << i; }
+    EXPECT_EQ(take.m_channels[0][20], 0.2f);
+    EXPECT_EQ(take.m_channels[0][80], 0.6f);
+    EXPECT_EQ(take.m_channels[0][100], 0.6f);
+    EXPECT_EQ(take.m_channels[0][399], 0.6f);
+    EXPECT_FALSE(r.m_rec->active());
+}
+
 // A second press throws away the pass so far. Nothing of the first stroke remains.
 TEST(MotionTakeRecorder, ReplaceTakeStartsOverWithEveryTouch) {
     Rec r;

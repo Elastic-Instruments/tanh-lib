@@ -4,9 +4,11 @@
 #include <tanh/modulation/MotionTransform.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "MotionRecorderTestHelpers.h"
 
@@ -312,4 +314,66 @@ TEST(MotionRecorderOverwrite, ReplaceTakeEndsAfterOnePassAndStaysArmed) {
     ASSERT_TRUE(r.m_rec.disarm());
     r.step();
     EXPECT_EQ(r.m_rec.snapshot().m_state, MotionState::Playing);
+}
+
+// A slider lane on the same transport is its own take. Replacing the pad take leaves it.
+TEST(MotionRecorderOverwrite, SliderTrackSurvivesAPadReplace) {
+    Rig r(256, 120.0);
+    MotionRecorder slider(1);
+    slider.prepare(motion_test::k_sr, 4096);
+    r.play_at(0);
+    r.step();
+    const TakeOptions replace{.m_bars = BarsTake::Replace};
+    ASSERT_TRUE(r.m_rec.arm(LoopLength::bars(1), replace));
+    ASSERT_TRUE(r.m_rec.set_playback_length(LoopLength::bars(1)));
+    ASSERT_TRUE(slider.arm(LoopLength::bars(1), replace));
+    ASSERT_TRUE(slider.set_playback_length(LoopLength::bars(1)));
+
+    const auto drive = [&](bool live, float value) {
+        const auto info = r.step();
+        std::vector<float> channel(info.m_num_samples, value);
+        std::vector<uint8_t> active(info.m_num_samples, live ? 1 : 0);
+        const float* samples = channel.data();
+        std::array<const float*, 1> channels{samples};
+        MotionInput input;
+        input.m_channels = channels;
+        input.m_active = active.data();
+        input.m_num_samples = info.m_num_samples;
+        slider.process(info, input, info.m_num_samples);
+    };
+    const auto until = [&](uint64_t sample, bool live, float value) {
+        while (r.now() < sample) { drive(live, value); }
+    };
+
+    until(k_bar / 4, false, 0.4f);
+    until(k_bar / 4 + k_beat / 2, true, 0.4f);
+    until(k_bar / 4 + k_bar, false, 0.4f);
+    ASSERT_TRUE(slider.service());
+    {
+        const MotionLane lane = slider.lane();
+        EXPECT_DOUBLE_EQ(lane.m_length, 4.0);
+        ASSERT_EQ(lane.num_points(), 400u);
+        for (size_t i = 0; i < lane.num_points(); ++i) {
+            ASSERT_EQ(lane.m_gate[i], 1) << i;
+            ASSERT_NEAR(lane.m_channels[0][i], 0.4f, 1e-4f) << i;
+        }
+    }
+
+    r.m_pad.touch(1, 0.2f, 0.3f);
+    until(r.now() + k_beat / 2, false, 0.4f);
+    r.m_pad.release(1);
+    until(r.now() + k_bar, false, 0.4f);
+    r.m_pad.touch(1, 0.9f, 0.9f);
+    until(r.now() + k_bar, false, 0.4f);
+    ASSERT_TRUE(r.m_rec.service());
+    const MotionLane pad = r.m_rec.lane();
+    ASSERT_EQ(pad.num_points(), 400u);
+    EXPECT_NEAR(pad.m_channels[0][200], 0.9f, 1e-4f);
+    slider.service();
+    const MotionLane lane = slider.lane();
+    ASSERT_EQ(lane.num_points(), 400u);
+    for (size_t i = 0; i < lane.num_points(); ++i) {
+        ASSERT_NEAR(lane.m_channels[0][i], 0.4f, 1e-4f) << i;
+        ASSERT_EQ(lane.m_gate[i], 1) << i;
+    }
 }
